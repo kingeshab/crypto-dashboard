@@ -5,39 +5,97 @@ import numpy as np
 import requests
 from datetime import datetime, timezone
 
-# ==========================================
-# CONFIG
-# ==========================================
-
 st.set_page_config(
-    page_title="Crypto Futures Analyzer",
-    page_icon="📊",
+    page_title="Bitcoin Trading Terminal",
+    page_icon="₿",
     layout="wide"
 )
 
-BASE_URL = "https://www.okx.com"
+BASE = "https://www.okx.com"
 SYMBOL = "BTC-USDT-SWAP"
-TIMEFRAMES = ["5m", "15m", "1H"]
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0"
+# ---------------- CSS / DESIGN ----------------
+
+st.markdown("""
+<style>
+.stApp {
+    background: linear-gradient(145deg,#080d18,#101827 55%,#0b1220);
+    color: #e5e7eb;
 }
+.block-container {
+    max-width: 1450px;
+    padding-top: 1.5rem;
+    padding-bottom: 3rem;
+}
+h1,h2,h3 { color: #f8fafc !important; }
+div[data-testid="stMetric"] {
+    background: linear-gradient(145deg,#19263a,#111b2b);
+    border: 1px solid #26364d;
+    border-radius: 14px;
+    padding: 15px 17px;
+}
+div[data-testid="stMetricLabel"] {
+    color: #9caec5;
+}
+div[data-testid="stMetricValue"] {
+    color: #f8fafc;
+}
+div[data-testid="stMetricDelta"] { font-size: 0.9rem; }
+hr { border-color: #26364d; }
+section[data-testid="stSidebar"] {
+    background: #101827;
+}
+.stButton button {
+    background: linear-gradient(90deg,#2563eb,#0ea5e9);
+    color: white;
+    border: 0;
+    border-radius: 10px;
+    font-weight: 700;
+    min-height: 44px;
+}
+.stButton button:hover {
+    border: 1px solid #60a5fa;
+    color: white;
+}
+div[data-testid="stAlert"] {
+    border-radius: 12px;
+}
+</style>
+""", unsafe_allow_html=True)
 
-# ==========================================
-# API HELPERS
-# ==========================================
+
+def card(title, value, color="#e5e7eb", subtitle=""):
+    st.markdown(f"""
+    <div style="
+        background:linear-gradient(145deg,#19263a,#111b2b);
+        border:1px solid #26364d;
+        border-radius:14px;
+        padding:17px;
+        min-height:112px;">
+        <div style="color:#94a3b8;font-size:13px;">{title}</div>
+        <div style="color:{color};font-size:25px;
+                    font-weight:800;margin-top:10px;">
+            {value}
+        </div>
+        <div style="color:#94a3b8;font-size:12px;margin-top:5px;">
+            {subtitle}
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ---------------- API ----------------
 
 def api_get(path, params=None):
-    url = BASE_URL + path
-    response = requests.get(
-        url,
+    r = requests.get(
+        BASE + path,
         params=params,
         headers=HEADERS,
         timeout=15
     )
-    response.raise_for_status()
-
-    result = response.json()
+    r.raise_for_status()
+    result = r.json()
 
     if result.get("code") != "0":
         raise Exception(result.get("msg", "OKX API error"))
@@ -48,29 +106,23 @@ def api_get(path, params=None):
 def get_candles(bar):
     data = api_get(
         "/api/v5/market/candles",
-        {
-            "instId": SYMBOL,
-            "bar": bar,
-            "limit": "300"
-        }
+        {"instId": SYMBOL, "bar": bar, "limit": "300"}
     )
 
     if not data:
-        raise Exception(f"No candle data for {bar}")
+        raise Exception("No candle data: " + bar)
 
-    columns = [
+    cols = [
         "timestamp", "open", "high", "low", "close",
         "volume", "volume_currency", "volume_quote", "confirm"
     ]
 
-    df = pd.DataFrame(data, columns=columns)
+    df = pd.DataFrame(data, columns=cols)
 
-    numeric_columns = [
+    for col in [
         "open", "high", "low", "close",
         "volume", "volume_quote"
-    ]
-
-    for col in numeric_columns:
+    ]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
     df["timestamp"] = pd.to_datetime(
@@ -81,17 +133,17 @@ def get_candles(bar):
 
     df = df[df["confirm"] == "1"].copy()
     df = df.sort_values("timestamp")
-    df = df.dropna(subset=["close", "high", "low", "volume"])
+    df = df.dropna(
+        subset=["open", "high", "low", "close", "volume"]
+    )
 
     if len(df) < 60:
-        raise Exception(f"Not enough closed candles for {bar}")
+        raise Exception("Not enough candles: " + bar)
 
     return df.reset_index(drop=True)
 
 
-# ==========================================
-# INDICATORS
-# ==========================================
+# ---------------- INDICATORS ----------------
 
 def add_indicators(df):
     df = df.copy()
@@ -101,23 +153,24 @@ def add_indicators(df):
     low = df["low"]
     volume = df["volume"]
 
-    # EMA
     df["ema20"] = close.ewm(span=20, adjust=False).mean()
     df["ema50"] = close.ewm(span=50, adjust=False).mean()
 
-    # RSI
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
 
-    avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
+    avg_gain = gain.ewm(
+        alpha=1/14, adjust=False
+    ).mean()
+
+    avg_loss = loss.ewm(
+        alpha=1/14, adjust=False
+    ).mean()
 
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    df["rsi"] = 100 - (100 / (1 + rs))
-    df["rsi"] = df["rsi"].fillna(50)
+    df["rsi"] = (100 - 100 / (1 + rs)).fillna(50)
 
-    # MACD
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
 
@@ -125,30 +178,26 @@ def add_indicators(df):
     df["macd_signal"] = df["macd"].ewm(
         span=9, adjust=False
     ).mean()
-
     df["macd_hist"] = df["macd"] - df["macd_signal"]
 
-    # Gaussian weighted moving average
     weights = np.exp(
-        -0.5 * (np.linspace(-2, 2, 20) ** 2)
+        -0.5 * np.linspace(-2, 2, 20) ** 2
     )
-    weights = weights / weights.sum()
+    weights /= weights.sum()
 
     df["gaussian"] = close.rolling(20).apply(
         lambda x: np.dot(x, weights),
         raw=True
     )
 
-    # Rolling VWAP approximation
-    typical_price = (high + low + close) / 3
-    pv = typical_price * volume
+    typical = (high + low + close) / 3
+    pv = typical * volume
 
     df["vwap"] = (
         pv.rolling(20).sum()
         / volume.rolling(20).sum().replace(0, np.nan)
     )
 
-    # Relative volume
     df["volume_avg"] = volume.rolling(20).mean()
     df["relative_volume"] = (
         volume / df["volume_avg"].replace(0, np.nan)
@@ -157,14 +206,11 @@ def add_indicators(df):
     return df
 
 
-# ==========================================
-# TIMEFRAME ANALYSIS
-# ==========================================
+# ---------------- TIMEFRAME SCORE ----------------
 
 def timeframe_analysis(df):
     last = df.iloc[-1]
     previous = df.iloc[-2]
-
     score = 0
 
     if last["close"] > last["gaussian"]:
@@ -198,12 +244,11 @@ def timeframe_analysis(df):
     elif last["ema20"] < last["ema50"]:
         score -= 1
 
-    if score >= 3:
-        trend = "صعودی"
-    elif score <= -3:
-        trend = "نزولی"
-    else:
-        trend = "خنثی"
+    trend = (
+        "صعودی" if score >= 3
+        else "نزولی" if score <= -3
+        else "خنثی"
+    )
 
     return {
         "score": score,
@@ -214,33 +259,89 @@ def timeframe_analysis(df):
         "gaussian": float(last["gaussian"]),
         "vwap": float(last["vwap"]),
         "relative_volume": float(last["relative_volume"])
-        if pd.notna(last["relative_volume"]) else 0,
+            if pd.notna(last["relative_volume"]) else 0,
         "macd_hist": float(last["macd_hist"])
     }
 
 
-# ==========================================
-# FIBONACCI
-# ==========================================
+# ---------------- SIGNAL ENGINE ----------------
 
-def fibonacci_levels(df):
-    recent = df.tail(100)
-
-    high = recent["high"].max()
-    low = recent["low"].min()
-    diff = high - low
-
-    return {
-        "0.382": high - diff * 0.382,
-        "0.500": high - diff * 0.500,
-        "0.618": high - diff * 0.618,
-        "0.786": high - diff * 0.786
-    }
+def direction(score):
+    if score > 0:
+        return "long"
+    if score < 0:
+        return "short"
+    return "neutral"
 
 
-# ==========================================
-# DERIVATIVES
-# ==========================================
+def build_signal(t5, t15, t60, final_score):
+    d5 = direction(t5["score"])
+    d15 = direction(t15["score"])
+    d60 = direction(t60["score"])
+
+    aligned_entry = d5 == d15 and d5 != "neutral"
+    all_aligned = aligned_entry and d15 == d60
+
+    signal = "صبر"
+    scenario = "فعلاً سناریوی مشخصی وجود ندارد"
+    status = "تأیید نشده"
+    warning = ""
+
+    if aligned_entry and d5 == "long" and d60 == "short":
+        scenario = "احتمال لانگ خلاف روند"
+        warning = (
+            "۵ و ۱۵ دقیقه صعودی‌اند، اما روند یک‌ساعته نزولی است. "
+            "این وضعیت هنوز تأیید ورود نیست."
+        )
+
+    elif aligned_entry and d5 == "short" and d60 == "long":
+        scenario = "احتمال شورت خلاف روند"
+        warning = (
+            "۵ و ۱۵ دقیقه نزولی‌اند، اما روند یک‌ساعته صعودی است. "
+            "این وضعیت هنوز تأیید ورود نیست."
+        )
+
+    elif aligned_entry and d5 == "long" and d60 == "neutral":
+        scenario = "احتمال لانگ با روند خنثی یک‌ساعته"
+
+    elif aligned_entry and d5 == "short" and d60 == "neutral":
+        scenario = "احتمال شورت با روند خنثی یک‌ساعته"
+
+    elif all_aligned and d5 == "long":
+        scenario = "هم‌جهتی کامل صعودی"
+
+    elif all_aligned and d5 == "short":
+        scenario = "هم‌جهتی کامل نزولی"
+
+    # Main signal: strict score and alignment rules
+    if all_aligned and d5 == "long" and final_score >= 2.5:
+        signal = "لانگ قوی"
+        status = "هر سه تایم‌فریم صعودی"
+
+    elif all_aligned and d5 == "short" and final_score <= -2.5:
+        signal = "شورت قوی"
+        status = "هر سه تایم‌فریم نزولی"
+
+    elif aligned_entry and d5 == "long" and d60 != "short":
+        if final_score >= 1.5:
+            signal = "لانگ ضعیف"
+            status = "۵ و ۱۵ دقیقه صعودی"
+
+    elif aligned_entry and d5 == "short" and d60 != "long":
+        if final_score <= -1.5:
+            signal = "شورت ضعیف"
+            status = "۵ و ۱۵ دقیقه نزولی"
+
+    if not aligned_entry:
+        warning = "تایم‌فریم ورود ۵ و ۱۵ دقیقه هم‌جهت نیستند."
+
+    elif signal == "صبر" and not warning:
+        warning = "امتیاز ترکیبی برای تأیید ورود کافی نیست."
+
+    return signal, scenario, status, warning
+
+
+# ---------------- OTHER DATA ----------------
 
 def get_funding():
     data = api_get(
@@ -253,180 +354,119 @@ def get_funding():
 def get_open_interest():
     data = api_get(
         "/api/v5/public/open-interest",
-        {
-            "instId": SYMBOL,
-            "instType": "SWAP"
-        }
+        {"instId": SYMBOL, "instType": "SWAP"}
     )
-
     return float(data[0]["oi"])
 
 
-# ==========================================
-# BTC.D / USDT.D
-# ==========================================
-
 def get_dominance():
-    global_data = requests.get(
+    r = requests.get(
         "https://api.coingecko.com/api/v3/global",
         timeout=15,
         headers=HEADERS
     )
-    global_data.raise_for_status()
+    r.raise_for_status()
 
-    global_json = global_data.json()["data"]
-    total_market = global_json["total_market_cap"]["usd"]
+    g = r.json()["data"]
+    total = g["total_market_cap"]["usd"]
+    btc_d = g["market_cap_percentage"]["btc"]
 
-    btc_data = requests.get(
+    r2 = requests.get(
         "https://api.coingecko.com/api/v3/coins/markets",
         params={
             "vs_currency": "usd",
-            "ids": "bitcoin,tether"
+            "ids": "tether"
         },
         timeout=15,
         headers=HEADERS
     )
-    btc_data.raise_for_status()
+    r2.raise_for_status()
 
-    coins = {
-        item["id"]: item["market_cap"]
-        for item in btc_data.json()
-    }
-
-    btc_d = coins["bitcoin"] / total_market * 100
-    usdt_d = coins["tether"] / total_market * 100
+    tether_cap = r2.json()[0]["market_cap"]
+    usdt_d = tether_cap / total * 100
 
     return btc_d, usdt_d
 
 
-# ==========================================
-# SENTIMENT
-# ==========================================
-
 def get_fear_greed():
-    response = requests.get(
+    r = requests.get(
         "https://api.alternative.me/fng/",
         timeout=12,
         headers=HEADERS
     )
-    response.raise_for_status()
+    r.raise_for_status()
 
-    item = response.json()["data"][0]
-
+    item = r.json()["data"][0]
     return int(item["value"]), item["value_classification"]
 
 
-# ==========================================
-# SIGNAL LOGIC
-# ==========================================
+def fibonacci_levels(df):
+    recent = df.tail(100)
+    high = recent["high"].max()
+    low = recent["low"].min()
+    diff = high - low
 
-def direction(score):
-    if score > 0:
-        return "long"
-    elif score < 0:
-        return "short"
-    return "neutral"
-
-
-def build_signal(t5, t15, t60, final_score):
-    s5 = t5["score"]
-    s15 = t15["score"]
-    s60 = t60["score"]
-
-    d5 = direction(s5)
-    d15 = direction(s15)
-    d60 = direction(s60)
-
-    entry_aligned = (
-        d5 == d15 and d5 != "neutral"
-    )
-
-    all_aligned = (
-        entry_aligned and d15 == d60
-    )
-
-    signal = "صبر"
-    status = "تأیید نشده"
-    warning = ""
-
-    if not entry_aligned:
-        warning = "۵ و ۱۵ دقیقه هم‌جهت نیستند."
-
-    elif d5 == "long" and final_score >= 1.5:
-        signal = "لانگ ضعیف"
-        status = "۵ و ۱۵ دقیقه صعودی"
-
-        if all_aligned and final_score >= 2.5:
-            signal = "لانگ قوی"
-            status = "هر سه تایم‌فریم صعودی"
-
-        elif d60 == "short":
-            warning = "هشدار: روند ۱ ساعته مخالف لانگ است."
-
-        elif d60 == "neutral":
-            warning = "هشدار: روند ۱ ساعته خنثی است."
-
-    elif d5 == "short" and final_score <= -1.5:
-        signal = "شورت ضعیف"
-        status = "۵ و ۱۵ دقیقه نزولی"
-
-        if all_aligned and final_score <= -2.5:
-            signal = "شورت قوی"
-            status = "هر سه تایم‌فریم نزولی"
-
-        elif d60 == "long":
-            warning = "هشدار: روند ۱ ساعته مخالف شورت است."
-
-        elif d60 == "neutral":
-            warning = "هشدار: روند ۱ ساعته خنثی است."
-
-    elif entry_aligned:
-        warning = "امتیاز ترکیبی برای ورود کافی نیست."
-
-    return signal, status, warning
+    return {
+        "0.382": high - diff * 0.382,
+        "0.500": high - diff * 0.500,
+        "0.618": high - diff * 0.618,
+        "0.786": high - diff * 0.786
+    }
 
 
-# ==========================================
-# MAIN APP
-# ==========================================
+# ---------------- HEADER ----------------
 
-st.title("📊 داشبورد تحلیل و پیش‌بینی بیت‌کوین")
-st.caption("OKX Futures | تحلیل 5m + 15m + 1H")
+st.markdown("""
+<div style="
+    background:linear-gradient(110deg,#14233c,#172d4a,#102b32);
+    border:1px solid #29425d;
+    border-radius:18px;
+    padding:23px 25px;
+    margin-bottom:20px;">
+    <div style="color:#60a5fa;font-size:12px;
+                letter-spacing:2px;font-weight:700;">
+        CRYPTO FUTURES INTELLIGENCE
+    </div>
+    <div style="font-size:30px;font-weight:900;color:white;
+                margin-top:7px;">
+        ₿ BITCOIN TRADING TERMINAL
+    </div>
+    <div style="color:#a8b9cc;font-size:13px;margin-top:6px;">
+        OKX FUTURES · MULTI TIMEFRAME ANALYSIS
+    </div>
+</div>
+""", unsafe_allow_html=True)
 
-st.info(
-    "این داشبورد ابزار کمکی تحلیل تکنیکال است؛ "
-    "سیگنال‌ها قطعی نیستند و باید با مدیریت ریسک بررسی شوند."
-)
+st.caption("تحلیل تکنیکال بیت‌کوین | ۵ دقیقه، ۱۵ دقیقه و یک ساعت")
 
-if st.button("🔄 دریافت و ارزیابی مجدد بازار", type="primary"):
+if st.button("🔄 به‌روزرسانی و تحلیل مجدد", type="primary"):
     st.rerun()
 
-try:
-    with st.spinner("در حال دریافت اطلاعات بازار..."):
 
-        # Fetch candles first
+# ---------------- MAIN ----------------
+
+try:
+    with st.spinner("در حال دریافت داده‌های بازار و تحلیل..."):
+
         raw5 = get_candles("5m")
         raw15 = get_candles("15m")
         raw60 = get_candles("1H")
 
-        # Calculate indicators
         df5 = add_indicators(raw5)
         df15 = add_indicators(raw15)
         df60 = add_indicators(raw60)
 
-        # Calculate timeframe scores BEFORE signal
+        # Scores must be calculated before signal
         t5 = timeframe_analysis(df5)
         t15 = timeframe_analysis(df15)
         t60 = timeframe_analysis(df60)
 
-        # Weighted combined score
         final_score = (
             t5["score"] * 0.25
             + t15["score"] * 0.35
             + t60["score"] * 0.40
         )
 
-        # Current price
         live_price = float(
             api_get(
                 "/api/v5/market/ticker",
@@ -434,195 +474,224 @@ try:
             )[0]["last"]
         )
 
-        # Signal calculation
-        signal, signal_status, signal_warning = build_signal(
+        signal, scenario, status, warning = build_signal(
             t5, t15, t60, final_score
         )
 
-        # Other market data
-        fib = fibonacci_levels(df5)
+    # ---------------- TOP CARDS ----------------
 
-        try:
-            funding = get_funding()
-        except Exception:
-            funding = None
+    st.markdown("### نمای کلی بازار")
 
-        try:
-            open_interest = get_open_interest()
-        except Exception:
-            open_interest = None
+    p1, p2, p3 = st.columns(3)
 
-        try:
-            btc_d, usdt_d = get_dominance()
-        except Exception:
-            btc_d, usdt_d = None, None
+    with p1:
+        card("BTC LIVE PRICE", f"${live_price:,.2f}", "#ffffff")
 
-        try:
-            fear_value, fear_label = get_fear_greed()
-        except Exception:
-            fear_value, fear_label = None, None
+    with p2:
+        signal_color = (
+            "#4ade80" if "لانگ" in signal
+            else "#f87171" if "شورت" in signal
+            else "#fbbf24"
+        )
+        card("MAIN SIGNAL", signal, signal_color, status)
 
-    # ======================================
-    # DASHBOARD
-    # ======================================
+    with p3:
+        card(
+            "COMBINED SCORE",
+            f"{final_score:+.2f}",
+            "#60a5fa",
+            "Weighted 5m / 15m / 1H"
+        )
 
-    st.success("اطلاعات بازار دریافت شد.")
+    # ---------------- SCENARIO ----------------
 
-    a, b, c, d = st.columns(4)
+    st.markdown("### سناریوی احتمالی بازار")
 
-    a.metric("BTC لحظه‌ای", f"${live_price:,.2f}")
-    b.metric("سیگنال نهایی", signal)
-    c.metric("امتیاز ترکیبی", f"{final_score:+.2f}")
-    d.metric("وضعیت تایم‌فریم‌ها", signal_status)
+    scenario_color = (
+        "#4ade80" if "لانگ" in scenario
+        else "#f87171" if "شورت" in scenario
+        else "#60a5fa"
+    )
 
-    if signal_warning:
-        st.warning(signal_warning)
+    st.markdown(f"""
+    <div style="
+        background:linear-gradient(110deg,#19263a,#172d40);
+        border:1px solid #30445f;
+        border-right:5px solid {scenario_color};
+        border-radius:14px;
+        padding:18px 20px;">
+        <div style="color:#94a3b8;font-size:12px;">
+            MARKET SCENARIO
+        </div>
+        <div style="color:{scenario_color};font-size:24px;
+                    font-weight:800;margin-top:7px;">
+            {scenario}
+        </div>
+        <div style="color:#cbd5e1;font-size:13px;margin-top:8px;">
+            این سناریو به‌تنهایی مجوز ورود به معامله نیست.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    if warning:
+        st.warning(warning)
 
     st.caption(
         "آخرین به‌روزرسانی: "
-        + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        + datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S UTC"
+        )
     )
 
-    # ======================================
-    # TIMEFRAME DETAILS
-    # ======================================
+    # ---------------- TIMEFRAMES ----------------
 
-    st.subheader("تحلیل چند تایم‌فریمی")
+    st.markdown("---")
+    st.markdown("### قدرت روند در تایم‌فریم‌ها")
 
-    cols = st.columns(3)
+    tf_cols = st.columns(3)
 
-    timeframe_results = [
-        ("۵ دقیقه", t5),
-        ("۱۵ دقیقه", t15),
-        ("۱ ساعت", t60)
+    tf_items = [
+        ("5 MINUTES", t5),
+        ("15 MINUTES", t15),
+        ("1 HOUR", t60)
     ]
 
-    for col, (name, result) in zip(cols, timeframe_results):
+    for col, (name, item) in zip(tf_cols, tf_items):
+        color = (
+            "#4ade80" if item["score"] > 0
+            else "#f87171" if item["score"] < 0
+            else "#fbbf24"
+        )
+
         with col:
-            st.markdown(f"### {name}")
-            st.metric("روند", result["trend"])
-            st.metric("امتیاز", f'{result["score"]:+}')
-            st.metric("RSI", f'{result["rsi"]:.2f}')
-            st.metric("EMA 20", f'{result["ema20"]:,.2f}')
-            st.metric("EMA 50", f'{result["ema50"]:,.2f}')
+            card(
+                name,
+                item["trend"],
+                color,
+                f'Score: {item["score"]:+}'
+            )
+            st.metric("RSI", f'{item["rsi"]:.2f}')
+            st.metric("EMA 20", f'{item["ema20"]:,.2f}')
+            st.metric("EMA 50", f'{item["ema50"]:,.2f}')
             st.metric(
-                "حجم نسبی",
-                f'{result["relative_volume"]:.2f}x'
+                "Relative Volume",
+                f'{item["relative_volume"]:.2f}x'
             )
 
-    # ======================================
-    # DOMINANCE
-    # ======================================
+    # ---------------- MARKET DATA ----------------
 
-    st.subheader("دامیننس بازار")
+    st.markdown("---")
+    st.markdown("### اطلاعات فیوچرز")
 
-    dom1, dom2 = st.columns(2)
+    futures_cols = st.columns(2)
 
-    if btc_d is not None:
-        dom1.metric("BTC Dominance", f"{btc_d:.2f}%")
-    else:
-        dom1.metric("BTC Dominance", "داده ناموجود")
+    try:
+        funding = get_funding()
+        futures_cols[0].metric(
+            "Funding Rate", f"{funding:.5f}%"
+        )
+    except Exception as e:
+        futures_cols[0].metric("Funding Rate", "Unavailable")
+        funding_error = str(e)
+        st.caption("Funding error: " + funding_error)
 
-    if usdt_d is not None:
-        dom2.metric("USDT Dominance", f"{usdt_d:.2f}%")
-    else:
-        dom2.metric("USDT Dominance", "داده ناموجود")
+    try:
+        oi = get_open_interest()
+        futures_cols[1].metric(
+            "Open Interest", f"{oi:,.2f}"
+        )
+    except Exception as e:
+        futures_cols[1].metric("Open Interest", "Unavailable")
+        st.caption("OI error: " + str(e))
+
+    # ---------------- DOMINANCE ----------------
+
+    st.markdown("---")
+    st.markdown("### دامیننس بازار")
+
+    dc1, dc2 = st.columns(2)
+
+    try:
+        btc_d, usdt_d = get_dominance()
+        dc1.metric("BTC Dominance", f"{btc_d:.2f}%")
+        dc2.metric("USDT Dominance", f"{usdt_d:.2f}%")
+    except Exception as e:
+        dc1.metric("BTC Dominance", "Unavailable")
+        dc2.metric("USDT Dominance", "Unavailable")
+        st.caption("CoinGecko error: " + str(e))
 
     st.caption(
-        "دامیننس از داده‌های CoinGecko محاسبه می‌شود و "
-        "ممکن است با تأخیر به‌روزرسانی شود."
+        "دامیننس از CoinGecko دریافت می‌شود؛ "
+        "این داده‌ها الزاماً در مقیاس ۵ دقیقه به‌روزرسانی نمی‌شوند."
     )
 
-    # ======================================
-    # FUTURES DATA
-    # ======================================
+    # ---------------- SENTIMENT ----------------
 
-    st.subheader("اطلاعات بازار فیوچرز")
+    st.markdown("---")
+    st.markdown("### احساسات بازار")
 
-    f1, f2 = st.columns(2)
+    try:
+        fg, fg_label = get_fear_greed()
+        st.metric("Fear & Greed Index", f"{fg} · {fg_label}")
+    except Exception as e:
+        st.info("Fear & Greed در دسترس نیست: " + str(e))
 
-    if funding is not None:
-        f1.metric("Funding Rate", f"{funding:.5f}%")
-    else:
-        f1.metric("Funding Rate", "داده ناموجود")
+    # ---------------- FIBONACCI ----------------
 
-    if open_interest is not None:
-        f2.metric("Open Interest", f"{open_interest:,.2f}")
-    else:
-        f2.metric("Open Interest", "داده ناموجود")
+    st.markdown("---")
+    st.markdown("### سطوح فیبوناچی")
 
-    # ======================================
-    # FEAR AND GREED
-    # ======================================
+    fib = fibonacci_levels(df5)
 
-    st.subheader("احساسات بازار")
-
-    if fear_value is not None:
-        st.metric(
-            "Fear & Greed Index",
-            f"{fear_value} - {fear_label}"
-        )
-    else:
-        st.write("اطلاعات Fear & Greed در دسترس نیست.")
-
-    # ======================================
-    # FIBONACCI
-    # ======================================
-
-    st.subheader("سطوح فیبوناچی ۵ دقیقه")
-
-    fib_df = pd.DataFrame(
-        [
-            {"سطح": level, "قیمت": price}
-            for level, price in fib.items()
-        ]
-    )
+    fib_df = pd.DataFrame([
+        {"Level": key, "Price": value}
+        for key, value in fib.items()
+    ])
 
     st.dataframe(
-        fib_df.style.format({"قیمت": "{:,.2f}"}),
+        fib_df.style.format({"Price": "{:,.2f}"}),
         use_container_width=True,
         hide_index=True
     )
 
-    # ======================================
-    # SUPPORT / RESISTANCE
-    # ======================================
+    # ---------------- SUPPORT / RESISTANCE ----------------
 
-    st.subheader("حمایت و مقاومت")
+    st.markdown("### حمایت و مقاومت")
 
     recent = df5.tail(100)
 
-    support = recent["low"].min()
-    resistance = recent["high"].max()
-
     sr1, sr2 = st.columns(2)
 
-    sr1.metric("حمایت تقریبی", f"${support:,.2f}")
-    sr2.metric("مقاومت تقریبی", f"${resistance:,.2f}")
+    sr1.metric(
+        "Support",
+        f'${recent["low"].min():,.2f}'
+    )
+    sr2.metric(
+        "Resistance",
+        f'${recent["high"].max():,.2f}'
+    )
 
-    # ======================================
-    # PRICE CHART
-    # ======================================
+    # ---------------- CHART ----------------
 
-    st.subheader("نمودار قیمت بیت‌کوین")
+    st.markdown("---")
+    st.markdown("### نمودار تکنیکال BTC")
 
-    chart_df = df5.tail(100).set_index("timestamp")
+    chart = df5.tail(100).set_index("timestamp")
 
     st.line_chart(
-        chart_df[["close", "ema20", "ema50", "gaussian"]],
+        chart[["close", "ema20", "ema50", "gaussian"]],
         use_container_width=True
     )
 
     st.caption(
-        "این نسخه از داده‌های عمومی OKX و CoinGecko استفاده می‌کند. "
-        "جریان ETF، اخبار، داده‌های آن‌چین و معاملات نهنگ‌ها "
-        "هنوز به‌صورت مستقیم به سیستم متصل نشده‌اند."
+        "منابع: OKX، CoinGecko و Alternative.me. "
+        "ETF، داده‌های آن‌چین، اخبار و معاملات نهنگ‌ها "
+        "هنوز مستقیماً به این نسخه متصل نیستند."
     )
 
 except Exception as e:
-    st.error("خطا در دریافت یا تحلیل اطلاعات بازار")
+    st.error("خطا در دریافت یا تحلیل بازار")
     st.code(str(e))
     st.info(
-        "اتصال اینترنت، محدودیت API یا پاسخ سرویس داده را بررسی کن "
-        "و دوباره دکمه دریافت اطلاعات را بزن."
+        "اتصال API یا محدودیت سرویس داده را بررسی کن."
     )
