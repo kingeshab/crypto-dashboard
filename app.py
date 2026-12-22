@@ -69,12 +69,10 @@ def analyze(df):
     macd=c.ewm(span=12,adjust=False).mean()-c.ewm(span=26,adjust=False).mean()
     hist=macd-macd.ewm(span=9,adjust=False).mean()
     a=d.iloc[-1]
-    # امتیازهای مستقل اندیکاتورها؛ RSI و EMA20 جداگانه وارد امتیاز نهایی می‌شوند.
-    rsi_score = 1 if a.rsi >= 55 else -1 if a.rsi <= 45 else 0
-    ema20_score = 1 if a.close > a.ema20 else -1 if a.close < a.ema20 else 0
-    ema_trend_score = 2 if a.ema20 > a.ema50 else -2 if a.ema20 < a.ema50 else 0
-    macd_score = 1 if hist.iloc[-1] > 0 else -1 if hist.iloc[-1] < 0 else 0
-    score = rsi_score + ema20_score + ema_trend_score + macd_score
+    score=(2 if a.ema20>a.ema50 else -2 if a.ema20<a.ema50 else 0)
+    score+=(1 if a.close>a.ema20 else -1 if a.close<a.ema20 else 0)
+    score+=(1 if a.rsi>55 else -1 if a.rsi<45 else 0)
+    score+=(1 if hist.iloc[-1]>0 else -1 if hist.iloc[-1]<0 else 0)
     avg=d.volume.iloc[-21:-1].mean()
     rv=float(a.volume/avg) if avg>0 else 0
     hi,lo=d.high.iloc[-21:-1].max(),d.low.iloc[-21:-1].min()
@@ -97,10 +95,7 @@ def analyze(df):
     if len(ph)>=2:
         i,j=ph[-2:]
         if d.high.iloc[j]>d.high.iloc[i] and d.rsi.iloc[j]<d.rsi.iloc[i]: div="واگرایی منفی"; score-=1
-    return d,dict(score=score,rsi=a.rsi,ema20=a.ema20,ema50=a.ema50,
-                  rsi_score=rsi_score,ema20_score=ema20_score,
-                  ema_trend_score=ema_trend_score,macd_score=macd_score,
-                  atr=a.atr,rv=rv,br=br,div=div)
+    return d,dict(score=score,rsi=a.rsi,ema20=a.ema20,ema50=a.ema50,atr=a.atr,rv=rv,br=br,div=div)
 def chart(d):
     bars=[]; e20=[]; e50=[]; vol=[]
     for r in d.itertuples():
@@ -153,23 +148,20 @@ b.metric("قدرت شورت",f"{100-strength}/100")
 st.progress(strength/100,text="توازن امتیاز جهت‌دار")
 st.caption("امتیاز ابتکاری است، نه احتمال موفقیت؛ مدل بک‌تست نشده است.")
 st.subheader("نمودار کندلی بیت‌کوین")
-st.caption("EMA20 نارنجی | EMA50 آبی | حجم پایین نمودار | RSI(14) در کارت‌های هر تایم‌فریم | کندل‌های بسته‌شده")
+st.caption("EMA20 نارنجی | EMA50 آبی | حجم پایین نمودار | کندل‌های بسته‌شده")
 chart(frames[tf])
 st.subheader("تحلیل تایم‌فریم‌ها")
 for col,t in zip(st.columns(3),["5m","15m","1H"]):
     s=stats[t]
     with col:
         st.markdown("### "+t)
-        st.metric("امتیاز کل تایم‌فریم",f'{s["score"]:+d}')
-        st.metric("RSI (14)",f'{s["rsi"]:.2f}',f'امتیاز مستقل: {s["rsi_score"]:+d}')
-        st.metric("EMA20",f'{s["ema20"]:,.2f}',f'امتیاز مستقل: {s["ema20_score"]:+d}')
-        st.write(f'قیمت نسبت به EMA20: {"بالای EMA20 🟢" if s["ema20_score"]>0 else "پایین EMA20 🔴" if s["ema20_score"]<0 else "روی EMA20 🟡"}')
-        st.write(f'روند EMA20/EMA50: {s["ema_trend_score"]:+d}')
-        st.write(f'EMA50: {s["ema50"]:,.2f}')
+        st.metric("امتیاز",f'{s["score"]:+d}')
+        st.write(f'RSI: {s["rsi"]:.2f}')
+        st.write(f'EMA20: {s["ema20"]:.2f}')
+        st.write(f'EMA50: {s["ema50"]:.2f}')
         st.write(f'حجم نسبی: {s["rv"]:.2f}')
         st.write(f'ATR: {s["atr"]:.2f}')
         st.write(s["br"]); st.write(s["div"])
-st.caption("امتیاز RSI(14): بالای 55 = +1، زیر 45 = -1؛ بین این دو خنثی. امتیاز EMA20: بسته‌شدن قیمت بالای آن = +1 و پایین آن = -1. این دو امتیاز مستقل‌اند و در امتیاز هر تایم‌فریم محاسبه می‌شوند.")
 st.subheader("سناریوی بازار")
 if signal=="🟢 لانگ": st.success("هم‌جهتی صعودی سه تایم‌فریم")
 elif signal=="🔴 شورت": st.error("هم‌جهتی نزولی سه تایم‌فریم")
