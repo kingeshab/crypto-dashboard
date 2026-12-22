@@ -174,14 +174,39 @@ if signal!="🟡 صبر":
         b.metric("هدف اول",f"${price+direction*1.5*atr:,.2f}")
         c.metric("هدف دوم",f"${price+direction*2.5*atr:,.2f}")
         st.caption("مرجع ورود قیمت فعلی؛ سطوح تخمینی ATR، بدون هزینه و لغزش.")
-st.subheader("دامیننس و شاخص دلار")
+st.subheader("📊 دامیننس و شاخص دلار")
+
+components.html("""
+<div class="tradingview-widget-container">
+  <div class="tradingview-widget-container__widget"></div>
+  <script type="text/javascript"
+    src="https://s3.tradingview.com/external-embedding/embed-widget-symbol-overview.js"
+    async>
+  {
+    "symbols": [
+      ["USDT.D", "CRYPTOCAP:USDT.D|15"],
+      ["BTC.D", "CRYPTOCAP:BTC.D|15"]
+    ],
+    "chartOnly": false,
+    "width": "100%",
+    "height": 450,
+    "locale": "en",
+    "colorTheme": "dark",
+    "autosize": false,
+    "showVolume": false,
+    "hideDateRanges": false
+  }
+  </script>
+</div>
+""", height=470)
+
+st.caption("منبع نمودار: TradingView")
+
 try:
-    btc,usdt=dominance()
-    a,b=st.columns(2); a.metric("BTC.D",f"{btc:.2f}%"); b.metric("USDT.D",f"{usdt:.2f}%" if usdt is not None else "ناموجود")
-except Exception: st.warning("دامیننس فعلاً در دسترس نیست.")
-try:
-    v,ch=dxy(); st.metric("DXY",f"{v:.2f}",f"{ch:+.2f}%")
-except Exception: st.warning("DXY در دسترس نیست.")
+    v, ch = dxy()
+    st.metric("DXY", f"{v:.2f}", f"{ch:+.2f}%")
+except Exception:
+    st.warning("داده DXY در دسترس نیست.")
 st.caption("دامیننس: CoinGecko؛ DXY: Yahoo Finance. ممکن است با TradingView متفاوت یا دارای تأخیر باشد. منبع مستقیم TradingView متصل نیست.")
 st.subheader("داده‌های فیوچرز")
 try: st.metric("Funding Rate",f"{funding():.5f}%")
